@@ -55,9 +55,10 @@ compute may be exactly the right call; for general detection it is not.
 ## Why this exists
 
 Most "I trained a detector" projects run `yolo train` and report one number. That shows
-you can drive a CLI. This project is organised as a **pre-registered ablation ladder**:
-the rows were fixed before any of them ran, each row adds exactly one component, and
-every row is reported — including the ones that did not help.
+you can drive a CLI. This project is organised as an **ablation ladder**:
+each row adds exactly one component on top of the one before, the epoch budget is fixed so
+rows differ only in that component, and every row is reported — including the ones that
+did not help.
 
 ## Architecture
 
@@ -114,6 +115,9 @@ actively taught to suppress real objects. This is why the parser reads the origi
 | A0 | centre-prior assigner, BCE + GIoU, flip only, no EMA | 12.8 | 30 | 50.1 | 3.5 | 9.8 | 20.3 | 8.7 | 4.0 | 14.2 | 24.7 | 20.8 |
 | A1 | + mosaic, HSV, scale jitter, EMA | 12.8 | 30 | 42.3 | 3.5 | 13.1 | 25.7 | 11.9 | 5.1 | 19.2 | 31.9 | 26.8 |
 | A2 | + TAL assigner, CIoU | 12.8 | 30 | 50.5 | 3.3 | 14.4 | 27.3 | 13.8 | 5.8 | 21.7 | 35.2 | 26.3 |
+| A3 | + stride-4 (P2) level | 13.2 | 30 | 92.8 | 5.2 | 18.5 | 34.3 | 17.4 | 10.3 | 26.9 | 36.5 | 32.9 |
+| A4 | A2 distilled from the ResNet-50 teacher | 12.8 | 30 | 65.4 | 3.4 | 14.5 | 27.3 | 13.9 | 5.7 | 22.1 | 35.6 | 26.3 |
+| T | ResNet-50 teacher (reference, not a student row) | 25.5 | 20 | 74.6 | 6.5 | 16.6 | 31.0 | 15.8 | 7.2 | 25.4 | 38.2 | 29.0 |
 
 AP columns are COCO mAP x100. Size bins are ours, not COCO's: tiny < 16^2 px, small 16^2-32^2, med 32^2-96^2 - COCO's `small < 32^2` puts almost all of VisDrone in one bucket and hides the effect.
 
@@ -188,30 +192,17 @@ and it is in `later.md`.
 
 ### Honest framing of the compute budget
 
-All rows ran for **30 epochs at 640 px on one RTX A4000** (143 GPU-minutes total across the three rows), with the epoch count fixed in advance so the rows differ only in the component under test and not in how long they trained.
+All student rows (A0–A4) ran for **30 epochs at 640 px on one RTX A4000**, with the epoch count fixed in advance so the rows differ only in the component under test and not in how long they trained. The ResNet-50 teacher ran for 20 epochs. Per-row training time is in the Results table.
 
 Published VisDrone results sit far higher (AP 25+) using ~1 500 px inputs, much longer schedules and heavier backbones. The numbers below are not competitive with those and are not meant to be: the deltas between rows are the result.
 
-<!--V2_LADDER-->
 ### Reading the extended ladder
 
-| Row | Change | Params M | Epochs | Train min | ms/img | AP | AP50 | AP75 | AP tiny | AP small | AP med | AR100 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| A0 | centre-prior assigner, BCE + GIoU, flip only, no EMA | 12.8 | 30 | 50.1 | 3.5 | 9.8 | 20.3 | 8.7 | 4.0 | 14.2 | 24.7 | 20.8 |
-| A1 | + mosaic, HSV, scale jitter, EMA | 12.8 | 30 | 42.3 | 3.5 | 13.1 | 25.7 | 11.9 | 5.1 | 19.2 | 31.9 | 26.8 |
-| A2 | + TAL assigner, CIoU | 12.8 | 30 | 50.5 | 3.3 | 14.4 | 27.3 | 13.8 | 5.8 | 21.7 | 35.2 | 26.3 |
-| A3 | + stride-4 (P2) level | 13.2 | 30 | 92.8 | 5.2 | 18.5 | 34.3 | 17.4 | 10.3 | 26.9 | 36.5 | 32.9 |
-| A4 | A2 distilled from the ResNet-50 teacher | 12.8 | 30 | 65.4 | 3.4 | 14.5 | 27.3 | 13.9 | 5.7 | 22.1 | 35.6 | 26.3 |
-| T | ResNet-50 teacher (reference, not a student row) | 25.5 | 20 | 74.6 | 6.5 | 16.6 | 31.0 | 15.8 | 7.2 | 25.4 | 38.2 | 29.0 |
-
-AP columns are COCO mAP x100. Size bins are ours, not COCO's: tiny < 16^2 px, small 16^2-32^2, med 32^2-96^2 - COCO's `small < 32^2` puts almost all of VisDrone in one bucket and hides the effect.
-
-**The stride-4 level (A3) is the AP_tiny lever it was predicted to be:** AP_tiny 5.77 → 10.28 (+78% relative), overall AP 14.44 → 18.46. It quadruples the number of anchor points (8 400 → 34 000) and cost 1.8x the training time per epoch, which is why the one-night build cut it.
+**The stride-4 level (A3) is the AP_tiny lever it was predicted to be:** AP_tiny 5.77 → 10.28 (+78% relative), overall AP 14.44 → 18.46. It quadruples the number of anchor points (8 400 → 34 000) and cost 1.8x the training time per epoch, which is why it was run after the first three rows rather than with them.
 
 **Teacher (ResNet-50):** AP 16.63, AP_tiny 7.23 at 25.46 M parameters — the ceiling the student is being distilled towards. It was deliberately stopped at 20 epochs; a teacher only has to beat the student, not converge.
 
 **Distillation (A4) vs its own baseline (A2):** AP 14.44 → 14.51 (+0.07), AP_tiny 5.77 → 5.75, at **identical inference cost** — same backbone, same head, same 3.38 ms/img. Teacher and student share input size and strides, so their predictions land on the same anchor points and distillation needs no matching step at all.
-<!--/V2_LADDER-->
 
 ## Verification
 
@@ -258,13 +249,16 @@ python -m src.train --set loss.assigner=tal loss.box=ciou train.epochs=30
 
 ```
 configs/base.yaml            single source of truth
-configs/ablations/a*.yaml    one diff per ablation row
-src/data/      visdrone.py (incl. ignore regions) · cache.py (memmap) · transforms.py (mosaic, HSV, affine)
-src/models/    backbone · neck (FPN+PAN) · head · detector · decode
-src/losses/    iou.py (GIoU/DIoU/CIoU) · cls.py (BCE/focal/varifocal) · assigner.py · criterion.py
-src/eval/      coco_eval.py (custom size bins) · evaluate.py · sahi.py (tiled inference + NMM)
-src/           train.py · ema.py · schedule.py · export_onnx.py · infer.py · demo/app.py
-tests/         iou vs torchvision · assigner toy cases · overfit gate
+configs/ablations/a*.yaml    one diff per ablation row (A0–A3)
+configs/teacher.yaml         ResNet-50 teacher
+configs/distill.yaml         A4: A2 student distilled from the teacher
+src/data/      dataset.py · visdrone.py (incl. ignore regions) · cache.py (memmap, letterbox)
+src/models/    detector.py (timm backbone + anchor points) · neck.py (FPN+PAN) · head.py · decode.py
+src/losses/    iou.py (GIoU/DIoU/CIoU) · cls.py (BCE/focal/varifocal) · assigner.py · criterion.py · distill.py
+src/eval/      coco_eval.py (custom size bins) · evaluate.py · sahi.py + evaluate_tiled.py (tiled inference + NMM)
+src/           train.py · ema.py · schedule.py · config.py · export_onnx.py · infer.py · demo/app.py
+scripts/       get_visdrone.sh · eval_all_runs.sh
+tests/         test_iou.py (vs torchvision) · test_assigner.py (toy cases)
 ```
 
 ## Notes and limitations
@@ -272,12 +266,11 @@ tests/         iou vs torchvision · assigner toy cases · overfit gate
 - Trained at 640 px on a fixed wall-clock budget, so the absolute AP is well below
   published VisDrone SOTA (which uses ~1500 px inputs and far longer schedules). The
   ablation *deltas* are the result, not the absolute numbers.
-- No stride-4 (P2) level in these runs. It is the single most promising next step for
-  `AP_tiny`, and it roughly doubles training time — see `later.md`.
+- The stride-4 (P2) level (A3) is the biggest single gain in the ladder but costs 1.8x
+  training time per epoch. Distilling into A3, and training with tiles, are the next
+  experiments — see `later.md`.
 - VisDrone is released for academic, non-commercial use; no images are redistributed
   here, only the download script.
-- `ultralytics` appears in `requirements.txt` only for pretrained *comparison* weights
-  and is AGPL-3.0; nothing in `src/` derives from it.
 
 ## License
 
